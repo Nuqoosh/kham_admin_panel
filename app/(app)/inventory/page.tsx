@@ -25,6 +25,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { Code128Barcode } from "@/components/barcode/code128-barcode";
+import { BarcodeScanButton } from "@/components/barcode/barcode-scan-button";
+import { printBarcodeLabels } from "@/lib/barcode/print-labels";
 
 const MOVEMENT_TYPES = [
   "purchase",
@@ -103,6 +106,11 @@ export default function InventoryPage() {
   );
 
   const variantSearch = useVariantSearch();
+  const [scanValue, setScanValue] = useState("");
+
+  useEffect(() => {
+    setMovementVariantId(variantSearch.variantId);
+  }, [variantSearch.variantId]);
   const [warehouseId, setWarehouseId] = useState("");
   const [delta, setDelta] = useState("1");
   const [reason, setReason] = useState("Manual adjustment");
@@ -178,6 +186,97 @@ export default function InventoryPage() {
         }
       />
 
+      <section className="space-y-4 rounded-xl bg-paper p-6 ring-1 ring-border">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="font-display text-2xl">Identify by barcode</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Scan a Code 128 label or type the barcode. A handheld scanner
+              can type into this field and press Enter.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!variantSearch.selected?.barcode}
+              onClick={() => {
+                const selected = variantSearch.selected;
+                if (!selected?.barcode) return;
+                printBarcodeLabels([
+                  {
+                    title: selected.productName || "Product",
+                    subtitle: selected.title || undefined,
+                    sku: selected.sku,
+                    value: selected.barcode,
+                  },
+                ]);
+              }}
+            >
+              Print label
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setScanValue("");
+                variantSearch.clearMatch();
+              }}
+            >
+              Clear
+            </Button>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={scanValue}
+            autoComplete="off"
+            placeholder="Scan or type a barcode"
+            className="max-w-sm"
+            onChange={(e) => setScanValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              e.preventDefault();
+              const code = e.currentTarget.value.trim();
+              if (!code) return;
+              void variantSearch.identifyBarcode(code);
+            }}
+          />
+          <BarcodeScanButton
+            onScan={(code) => {
+              setScanValue(code);
+              void variantSearch.identifyBarcode(code);
+            }}
+          />
+          <Button
+            type="button"
+            disabled={!scanValue.trim() || variantSearch.identifying}
+            onClick={() => void variantSearch.identifyBarcode(scanValue)}
+          >
+            {variantSearch.identifying ? "Looking up…" : "Find variant"}
+          </Button>
+        </div>
+        {variantSearch.matchError ? (
+          <p className="text-sm text-destructive">{variantSearch.matchError}</p>
+        ) : null}
+        {variantSearch.matchMessage ? (
+          <p className="text-sm text-olive">{variantSearch.matchMessage}</p>
+        ) : null}
+        {variantSearch.selected?.barcode ? (
+          <div className="flex flex-wrap items-center gap-4">
+            <Code128Barcode value={variantSearch.selected.barcode} />
+            {variantSearch.selected.productId ? (
+              <Link
+                href={`/products/${variantSearch.selected.productId}`}
+                className="text-xs uppercase tracking-[0.14em] text-olive"
+              >
+                Open product
+              </Link>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+
       <div className="flex flex-wrap gap-2">
         {(
           [
@@ -209,8 +308,9 @@ export default function InventoryPage() {
           >
             <h2 className="font-display text-2xl">Adjust stock</h2>
             <p className="text-sm text-muted-foreground">
-              Search by product name or SKU, then choose the variant and
-              warehouse.
+              Search by product name, SKU, or barcode, then choose the variant
+              and warehouse. Press Enter in the variant search to match a
+              scanned barcode.
             </p>
             <FormAlert error={formError} fieldErrors={fieldErrors} />
             {success ? <p className="text-sm text-olive">{success}</p> : null}
@@ -222,6 +322,10 @@ export default function InventoryPage() {
                 searching={variantSearch.searching}
                 onSearch={variantSearch.loadVariants}
                 onChange={variantSearch.setVariantId}
+                onBarcode={(code) => {
+                  setScanValue(code);
+                  void variantSearch.identifyBarcode(code);
+                }}
               />
               <FormField label="Warehouse" htmlFor="warehouse">
                 <SelectNative
@@ -299,10 +403,23 @@ export default function InventoryPage() {
                   const warehouse = row.warehouse as
                     | Record<string, unknown>
                     | undefined;
+                  const identified =
+                    variantSearch.variantId &&
+                    String(variant?.id ?? row.variant_id ?? "") ===
+                      variantSearch.variantId;
+                  const barcode = String(variant?.barcode ?? "").trim();
                   return (
                     <TableRow key={String(row.id)}>
-                      <TableCell className="font-medium">
-                        {String(variant?.sku ?? row.variant_id ?? "—")}
+                      <TableCell
+                        className={cn(
+                          "font-medium",
+                          identified && "bg-sand/70",
+                        )}
+                      >
+                        <div>{String(variant?.sku ?? row.variant_id ?? "—")}</div>
+                        <div className="mt-0.5 font-mono text-[11px] tracking-wide text-muted-foreground">
+                          {barcode || "No barcode"}
+                        </div>
                       </TableCell>
                       <TableCell>
                         {String(warehouse?.name ?? row.warehouse_id ?? "—")}
@@ -330,7 +447,8 @@ export default function InventoryPage() {
             <div>
               <h2 className="font-display text-2xl">Filters</h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                Narrow the ledger by warehouse, movement type, or variant ID.
+                Narrow the ledger by warehouse, movement type, or the variant
+                identified above. The variant filter follows a barcode match.
               </p>
             </div>
             <div className="grid gap-4 md:grid-cols-3">
@@ -425,7 +543,10 @@ export default function InventoryPage() {
                         </span>
                       </TableCell>
                       <TableCell className="font-medium">
-                        {String(variant?.sku ?? row.variant_id ?? "—")}
+                        <div>{String(variant?.sku ?? row.variant_id ?? "—")}</div>
+                        <div className="mt-0.5 font-mono text-[11px] tracking-wide text-muted-foreground">
+                          {String(variant?.barcode ?? "").trim() || "No barcode"}
+                        </div>
                       </TableCell>
                       <TableCell>
                         {String(warehouse?.name ?? row.warehouse_id ?? "—")}

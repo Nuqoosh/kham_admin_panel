@@ -25,6 +25,8 @@ type SearchableSelectProps = {
   /** Optional async search — called when the query changes */
   onSearch?: (query: string) => void;
   searching?: boolean;
+  /** Enter in the search box, used by barcode scanners. */
+  onSearchEnter?: (query: string) => void;
 };
 
 export function SearchableSelect({
@@ -41,6 +43,7 @@ export function SearchableSelect({
   className,
   onSearch,
   searching,
+  onSearchEnter,
 }: SearchableSelectProps) {
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
@@ -183,6 +186,11 @@ export function SearchableSelect({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  e.preventDefault();
+                  onSearchEnter?.(e.currentTarget.value);
+                }}
                 placeholder={searchPlaceholder}
                 className="h-9 w-full rounded-[8px] border border-border bg-cream pe-3 ps-9 text-sm text-ink outline-none placeholder:text-muted-foreground focus:border-olive/40"
               />

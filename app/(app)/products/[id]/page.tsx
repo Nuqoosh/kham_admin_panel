@@ -6,6 +6,9 @@ import Link from "next/link";
 import { FileText, ImagePlus, Package } from "lucide-react";
 import { productsApi } from "@/lib/api";
 import { getFormErrorMessage } from "@/lib/form";
+import { Code128Barcode } from "@/components/barcode/code128-barcode";
+import { printBarcodeLabels } from "@/lib/barcode/print-labels";
+import { variantOptionSummary } from "@/lib/variant-options";
 import { useApi } from "@/lib/hooks/use-api";
 import { resolveMediaUrl } from "@/lib/media";
 import { BackLink, PageHeader } from "@/components/page-header";
@@ -377,13 +380,37 @@ export default function ProductDetailPage() {
           </section>
 
           <section className="rounded-2xl bg-paper p-5 ring-1 ring-border sm:p-6">
-            <div className="mb-5 flex items-center gap-3">
+            <div className="mb-5 flex flex-wrap items-center gap-3">
               <Package
                 className="size-5 shrink-0 text-ink"
                 strokeWidth={1.4}
               />
               <h2 className="font-display text-2xl text-ink">Variants</h2>
-              <div className="h-px flex-1 bg-border" />
+              <div className="h-px min-w-8 flex-1 bg-border" />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={
+                  !variants.some((variant) =>
+                    String(variant.barcode ?? "").trim(),
+                  )
+                }
+                onClick={() =>
+                  printBarcodeLabels(
+                    variants
+                      .filter((variant) => String(variant.barcode ?? "").trim())
+                      .map((variant) => ({
+                        title: String(product.name ?? "Product"),
+                        subtitle: textValue(variant.title) ?? undefined,
+                        sku: textValue(variant.sku) ?? undefined,
+                        value: String(variant.barcode),
+                      })),
+                  )
+                }
+              >
+                Print labels
+              </Button>
             </div>
 
             <Table>
@@ -391,6 +418,7 @@ export default function ProductDetailPage() {
                 <TableRow>
                   <TableHead>SKU</TableHead>
                   <TableHead>Title</TableHead>
+                  <TableHead>Barcode</TableHead>
                   <TableHead>Cost</TableHead>
                   <TableHead>Prices</TableHead>
                   <TableHead>Stock</TableHead>
@@ -400,7 +428,7 @@ export default function ProductDetailPage() {
                 {variants.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={5}
+                      colSpan={6}
                       className="py-10 text-center text-muted-foreground"
                     >
                       No variants.
@@ -419,7 +447,42 @@ export default function ProductDetailPage() {
                         <TableCell className="font-medium">
                           {String(v.sku ?? "—")}
                         </TableCell>
-                        <TableCell>{String(v.title ?? "—")}</TableCell>
+                        <TableCell>
+                          <div>{String(v.title ?? "—")}</div>
+                          {variantOptionSummary(v) ? (
+                            <p className="mt-1 max-w-sm text-xs leading-5 text-muted-foreground">
+                              {variantOptionSummary(v)}
+                            </p>
+                          ) : null}
+                        </TableCell>
+                        <TableCell>
+                          {String(v.barcode ?? "").trim() ? (
+                            <div className="flex flex-col items-start gap-2">
+                              <Code128Barcode
+                                value={String(v.barcode).trim()}
+                                className="w-44"
+                              />
+                              <button
+                                type="button"
+                                className="text-[11px] uppercase tracking-[0.12em] text-olive"
+                                onClick={() =>
+                                  printBarcodeLabels([
+                                    {
+                                      title: String(product.name ?? "Product"),
+                                      subtitle: textValue(v.title) ?? undefined,
+                                      sku: textValue(v.sku) ?? undefined,
+                                      value: String(v.barcode).trim(),
+                                    },
+                                  ])
+                                }
+                              >
+                                Print label
+                              </button>
+                            </div>
+                          ) : (
+                            "—"
+                          )}
+                        </TableCell>
                         <TableCell className="tabular-nums">
                           {v.cost_price != null && v.cost_price !== ""
                             ? Number(v.cost_price).toFixed(2)

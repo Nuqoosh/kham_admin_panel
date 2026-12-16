@@ -9,10 +9,18 @@ import {
 } from "@/components/ui/searchable-select";
 import { FormField } from "@/components/ui/field";
 
+export type VariantChoice = SearchableOption & {
+  productId: string;
+  productName: string;
+  sku: string;
+  title: string;
+  barcode: string;
+};
+
 export function variantsFromProducts(
   products: Record<string, unknown>[],
-): SearchableOption[] {
-  const rows: SearchableOption[] = [];
+): VariantChoice[] {
+  const rows: VariantChoice[] = [];
   for (const p of products) {
     const variants = Array.isArray(p.variants)
       ? (p.variants as Record<string, unknown>[])
@@ -23,23 +31,46 @@ export function variantsFromProducts(
       const sku = String(v.sku ?? id);
       const title = String(v.title ?? "");
       const name = String(p.name ?? "");
+      const barcode = String(v.barcode ?? "").trim();
       rows.push({
         value: String(id),
-        label: `${name} · ${sku}${title ? ` (${title})` : ""}`,
-        keywords: `${name} ${sku} ${title} ${String(p.slug ?? "")}`,
+        productId: String(p.id ?? ""),
+        productName: name,
+        sku,
+        title,
+        barcode,
+        label: `${name} · ${sku}${barcode ? ` · ${barcode}` : ""}${title ? ` (${title})` : ""}`,
+        keywords: `${name} ${sku} ${title} ${barcode} ${String(p.slug ?? "")}`,
       });
     }
   }
   return rows;
 }
 
+export function matchVariantBarcode(
+  choices: VariantChoice[],
+  code: string,
+): VariantChoice | null {
+  const needle = code.trim();
+  if (!needle) return null;
+  const exact = choices.find((choice) => choice.barcode === needle);
+  if (exact) return exact;
+  const folded = needle.toLowerCase();
+  return (
+    choices.find((choice) => choice.barcode.toLowerCase() === folded) ?? null
+  );
+}
+
 export function useVariantSearch() {
-  const [variantOptions, setVariantOptions] = useState<SearchableOption[]>([]);
+  const [variantOptions, setVariantOptions] = useState<VariantChoice[]>([]);
   const [searchingVariants, setSearchingVariants] = useState(false);
-  const [selectedOption, setSelectedOption] = useState<SearchableOption | null>(
+  const [identifying, setIdentifying] = useState(false);
+  const [selectedOption, setSelectedOption] = useState<VariantChoice | null>(
     null,
   );
-  const [variantId, setVariantId] = useState("");
+  const [variantId, setVariantIdState] = useState("");
+  const [matchMessage, setMatchMessage] = useState<string | null>(null);
+  const [matchError, setMatchError] = useState<string | null>(null);
 
   const loadVariants = useCallback(async (search = "") => {
     setSearchingVariants(true);
@@ -68,18 +99,66 @@ export function useVariantSearch() {
     return [selectedOption, ...variantOptions];
   }, [variantOptions, selectedOption]);
 
-  function onVariantChange(next: string) {
-    setVariantId(next);
-    const opt = optionsWithSelected.find((o) => o.value === next) ?? null;
-    setSelectedOption(opt);
+  function selectChoice(choice: VariantChoice | null) {
+    setSelectedOption(choice);
+    setVariantIdState(choice?.value ?? "");
   }
+
+  function onVariantChange(next: string) {
+    const opt = optionsWithSelected.find((o) => o.value === next) ?? null;
+    selectChoice(opt);
+    setMatchError(null);
+    setMatchMessage(null);
+  }
+
+  const identifyBarcode = useCallback(async (raw: string) => {
+    const code = raw.trim();
+    if (!code) return null;
+    setIdentifying(true);
+    setMatchError(null);
+    setMatchMessage(null);
+    try {
+      const res = await productsApi.list({
+        search: code,
+        per_page: 50,
+      });
+      const choices = variantsFromProducts(unwrapList(res.data));
+      setVariantOptions(choices);
+      const match = matchVariantBarcode(choices, code);
+      if (!match) {
+        setMatchError(`No variant uses barcode ${code}.`);
+        return null;
+      }
+      setSelectedOption(match);
+      setVariantIdState(match.value);
+      setMatchMessage(
+        `Matched ${match.productName || "product"} · ${match.sku}${match.barcode ? ` · ${match.barcode}` : ""}`,
+      );
+      return match;
+    } catch {
+      setMatchError("Could not look up that barcode.");
+      return null;
+    } finally {
+      setIdentifying(false);
+    }
+  }, []);
 
   return {
     variantId,
     setVariantId: onVariantChange,
+    selected: selectedOption,
     options: optionsWithSelected,
     searching: searchingVariants,
+    identifying,
     loadVariants,
+    identifyBarcode,
+    matchMessage,
+    matchError,
+    clearMatch: () => {
+      selectChoice(null);
+      setMatchMessage(null);
+      setMatchError(null);
+    },
   };
 }
 
@@ -92,6 +171,7 @@ export function VariantSearchField({
   searching,
   onSearch,
   onChange,
+  onBarcode,
 }: {
   id?: string;
   label?: string;
@@ -101,6 +181,7 @@ export function VariantSearchField({
   searching?: boolean;
   onSearch: (query: string) => void;
   onChange: (value: string) => void;
+  onBarcode?: (code: string) => void;
 }) {
   return (
     <FormField label={label} htmlFor={id}>
@@ -110,10 +191,11 @@ export function VariantSearchField({
         value={variantId}
         options={options}
         placeholder="Select variant"
-        searchPlaceholder="Search product or SKU…"
+        searchPlaceholder="Search product, SKU, or barcode…"
         emptyMessage="No variants found."
         searching={searching}
         onSearch={onSearch}
+        onSearchEnter={onBarcode}
         onChange={onChange}
       />
     </FormField>

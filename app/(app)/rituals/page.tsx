@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ritualsApi, type RitualInput } from "@/lib/api";
 import { getFieldErrors, getFormErrorMessage, slugify } from "@/lib/form";
 import { parsePagination, unwrapList, useApi } from "@/lib/hooks/use-api";
@@ -13,6 +13,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
+  ProductCheckboxSelect,
+  fetchProductPickOptions,
+  type ProductPickOption,
+} from "@/components/ui/product-checkbox-select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -22,6 +27,29 @@ import {
 } from "@/components/ui/table";
 
 const PER_PAGE = 20;
+
+type AttachedProduct = {
+  product_id: number;
+  name: string;
+  slug: string;
+};
+
+function parseAttachedProducts(value: unknown): AttachedProduct[] {
+  if (!Array.isArray(value)) return [];
+  const rows: AttachedProduct[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const productId = Number(row.id ?? row.product_id);
+    if (!Number.isFinite(productId)) continue;
+    rows.push({
+      product_id: productId,
+      name: String(row.name ?? `Product #${productId}`),
+      slug: String(row.slug ?? ""),
+    });
+  }
+  return rows;
+}
 
 export default function RitualsPage() {
   const [page, setPage] = useState(1);
@@ -33,9 +61,14 @@ export default function RitualsPage() {
   const [imageUrl, setImageUrl] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
   const [isPublished, setIsPublished] = useState(false);
+  const [attachedProducts, setAttachedProducts] = useState<AttachedProduct[]>([]);
+  const [productOptions, setProductOptions] = useState<ProductPickOption[]>([]);
+  const [searchingProducts, setSearchingProducts] = useState(false);
+  const [linksReady, setLinksReady] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const detailRequest = useRef(0);
 
   const { data, meta, loading, error: loadError, reload } = useApi(
     () => ritualsApi.list({ page, per_page: PER_PAGE }),
@@ -44,7 +77,23 @@ export default function RitualsPage() {
   const items = unwrapList(data);
   const pagination = parsePagination(meta, data, PER_PAGE);
 
+  useEffect(() => {
+    void loadProducts("");
+  }, []);
+
+  async function loadProducts(search: string) {
+    setSearchingProducts(true);
+    try {
+      setProductOptions(await fetchProductPickOptions(search));
+    } catch {
+      // Keep the previous list if a search fails.
+    } finally {
+      setSearchingProducts(false);
+    }
+  }
+
   function resetForm() {
+    detailRequest.current += 1;
     setEditingId(null);
     setTitle("");
     setSlug("");
@@ -53,11 +102,13 @@ export default function RitualsPage() {
     setImageUrl("");
     setSortOrder("0");
     setIsPublished(false);
+    setAttachedProducts([]);
+    setLinksReady(true);
     setError(null);
     setFieldErrors({});
   }
 
-  function startEdit(row: Record<string, unknown>) {
+  function fillForm(row: Record<string, unknown>) {
     setEditingId(String(row.id));
     setTitle(String(row.title ?? ""));
     setSlug(String(row.slug ?? ""));
@@ -68,8 +119,87 @@ export default function RitualsPage() {
     setIsPublished(Boolean(row.is_published));
   }
 
+  async function startEdit(row: Record<string, unknown>) {
+    const id = String(row.id);
+    const request = ++detailRequest.current;
+    fillForm(row);
+    setAttachedProducts([]);
+    setLinksReady(false);
+    setError(null);
+    setFieldErrors({});
+    try {
+      const res = await ritualsApi.get(id);
+      if (detailRequest.current !== request) return;
+      const ritual =
+        res.data && typeof res.data === "object"
+          ? (res.data as Record<string, unknown>)
+          : row;
+      fillForm(ritual);
+      setAttachedProducts(parseAttachedProducts(ritual.products));
+      setLinksReady(true);
+    } catch (err) {
+      if (detailRequest.current !== request) return;
+      setError(getFormErrorMessage(err));
+    }
+  }
+
+  function setProductChecked(value: string, checked: boolean) {
+    const option = productOptions.find((item) => item.value === value);
+    if (!option) return;
+    setAttachedProducts((current) => {
+      if (!checked) {
+        return current.filter((product) => product.product_id !== option.product_id);
+      }
+      if (current.some((product) => product.product_id === option.product_id)) {
+        return current;
+      }
+      return [
+        ...current,
+        {
+          product_id: option.product_id,
+          name: option.name,
+          slug: option.slug,
+        },
+      ];
+    });
+  }
+
+  function setVisibleProductsChecked(values: string[], checked: boolean) {
+    const visible = new Set(values);
+    setAttachedProducts((current) => {
+      if (!checked) {
+        return current.filter((product) => !visible.has(String(product.product_id)));
+      }
+      const next = [...current];
+      for (const value of values) {
+        const option = productOptions.find((item) => item.value === value);
+        if (!option || next.some((product) => product.product_id === option.product_id)) {
+          continue;
+        }
+        next.push({
+          product_id: option.product_id,
+          name: option.name,
+          slug: option.slug,
+        });
+      }
+      return next;
+    });
+  }
+
+  function moveProduct(index: number, direction: -1 | 1) {
+    setAttachedProducts((current) => {
+      const next = index + direction;
+      if (next < 0 || next >= current.length) return current;
+      const copy = [...current];
+      const [item] = copy.splice(index, 1);
+      copy.splice(next, 0, item);
+      return copy;
+    });
+  }
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!linksReady) return;
     setBusy(true);
     setError(null);
     setFieldErrors({});
@@ -81,6 +211,10 @@ export default function RitualsPage() {
       image_url: imageUrl.trim() || null,
       sort_order: Number(sortOrder) || 0,
       is_published: isPublished,
+      products: attachedProducts.map((product, index) => ({
+        product_id: product.product_id,
+        sort_order: index,
+      })),
     };
     try {
       if (editingId) await ritualsApi.update(editingId, payload);
@@ -100,7 +234,7 @@ export default function RitualsPage() {
       <PageHeader
         eyebrow="CMS"
         title="Rituals"
-        description="Published ritual content for the storefront."
+        description="Ritual content and the products shown with each ritual."
         actions={
           <Button type="button" variant="outline" className="bg-paper" onClick={reload}>
             Refresh
@@ -141,8 +275,75 @@ export default function RitualsPage() {
             Published
           </label>
         </div>
+
+        <div className="space-y-3 border-t border-border pt-4">
+          <div>
+            <h3 className="text-xs uppercase tracking-[0.14em] text-muted-foreground">Products</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Check products to attach them. Uncheck a product to remove it. The order here is the order on the storefront.
+            </p>
+          </div>
+          <ProductCheckboxSelect
+            options={productOptions}
+            selectedValues={attachedProducts.map((product) => String(product.product_id))}
+            placeholder={linksReady ? "Select products" : "Loading attached products…"}
+            disabled={!linksReady}
+            searching={searchingProducts}
+            onSearch={(query) => void loadProducts(query)}
+            onToggle={setProductChecked}
+            onToggleVisible={setVisibleProductsChecked}
+          />
+          {attachedProducts.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No products attached.</p>
+          ) : (
+            <ul className="divide-y divide-border rounded-xl ring-1 ring-border">
+              {attachedProducts.map((product, index) => (
+                <li key={product.product_id} className="flex items-center gap-3 px-4 py-3">
+                  <span className="w-6 text-xs tabular-nums text-muted-foreground">{index + 1}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{product.name}</span>
+                    {product.slug ? (
+                      <span className="block truncate text-xs text-muted-foreground">{product.slug}</span>
+                    ) : null}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={index === 0}
+                    onClick={() => moveProduct(index, -1)}
+                  >
+                    Up
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={index === attachedProducts.length - 1}
+                    onClick={() => moveProduct(index, 1)}
+                  >
+                    Down
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setAttachedProducts((current) =>
+                        current.filter((item) => item.product_id !== product.product_id),
+                      )
+                    }
+                  >
+                    Remove
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
         <div className="flex gap-2">
-          <Button type="submit" disabled={busy}>{busy ? "Saving…" : editingId ? "Update" : "Create"}</Button>
+          <Button type="submit" disabled={busy || !linksReady}>{busy ? "Saving…" : editingId ? "Update" : "Create"}</Button>
           {editingId ? <Button type="button" variant="outline" onClick={resetForm}>Cancel</Button> : null}
         </div>
       </form>

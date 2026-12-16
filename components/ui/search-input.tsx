@@ -63,6 +63,14 @@ export function SearchInput({
         type="search"
         value={current}
         onChange={(e) => update(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          const trimmed = e.currentTarget.value.trim();
+          lastEmitted.current = trimmed;
+          update(trimmed);
+          onDebouncedChangeRef.current(trimmed);
+        }}
         placeholder={placeholder}
         autoComplete="off"
         className={cn(

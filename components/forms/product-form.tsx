@@ -28,6 +28,16 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { SelectNative } from "@/components/ui/select-native";
 import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
+import { Code128Barcode } from "@/components/barcode/code128-barcode";
+import { printBarcodeLabels } from "@/lib/barcode/print-labels";
+import {
+  composedVariantTitle,
+  emptyVariantOptions,
+  optionValuesPayload,
+  parseWeightGrams,
+  readVariantOptions,
+  withOptionChange,
+} from "@/lib/variant-options";
 
 type PriceRow = {
   market_id: string;
@@ -49,6 +59,12 @@ type VariantRow = {
   title: string;
   barcode: string;
   cost_price: string;
+  capacity: string;
+  scent: string;
+  color: string;
+  collection: string;
+  weightGrams: string;
+  preservedOptions: Record<string, unknown>;
   prices: PriceRow[];
   stocks: StockRow[];
 };
@@ -78,6 +94,7 @@ const emptyVariant = (): VariantRow => ({
   title: "",
   barcode: "",
   cost_price: "",
+  ...emptyVariantOptions(),
   prices: [],
   stocks: [],
 });
@@ -96,6 +113,7 @@ function mapVariant(v: Record<string, unknown>): VariantRow {
     title: String(v.title ?? ""),
     barcode: String(v.barcode ?? ""),
     cost_price: v.cost_price != null ? String(v.cost_price) : "",
+    ...readVariantOptions(v),
     prices: prices.map((p) => ({
       market_id: p.market_id != null ? String(p.market_id) : "",
       currency_id: p.currency_id != null ? String(p.currency_id) : "",
@@ -276,6 +294,24 @@ export function ProductForm({
     );
   }
 
+  function updateVariant(index: number, patch: Partial<VariantRow>) {
+    setVariants((rows) =>
+      rows.map((row, i) => {
+        if (i !== index) return row;
+        if (
+          patch.capacity !== undefined ||
+          patch.scent !== undefined ||
+          patch.color !== undefined ||
+          patch.collection !== undefined ||
+          patch.weightGrams !== undefined
+        ) {
+          return withOptionChange(row, patch);
+        }
+        return { ...row, ...patch };
+      }),
+    );
+  }
+
   function onPickImages(files: FileList | null) {
     if (!files?.length) return;
     const next = Array.from(files).slice(0, 10).map((file) => ({
@@ -301,8 +337,15 @@ export function ProductForm({
     setError(null);
     setFieldErrors({});
 
+    const weightErrors: Record<string, string> = {};
     const cleanedVariants: ProductVariantInput[] = variants
-      .map((v) => {
+      .map((v, index) => {
+        const weight = parseWeightGrams(v.weightGrams);
+        if (weight === "invalid") {
+          weightErrors[`variants.${index}.weight_grams`] =
+            "Enter a whole number of grams, or leave it empty.";
+        }
+
         const prices = v.prices
           .filter((p) => p.market_id && p.currency_id && p.price !== "")
           .map((p) => ({
@@ -328,12 +371,21 @@ export function ProductForm({
           sku: v.sku.trim(),
           title: emptyToNull(v.title),
           barcode: emptyToNull(v.barcode),
+          option_values: optionValuesPayload(v),
+          weight_grams: weight === "invalid" ? null : weight,
           cost_price: parseOptionalNumber(v.cost_price),
           ...(prices.length ? { prices } : {}),
           ...(stocks.length ? { stocks } : {}),
         };
       })
       .filter((v) => v.sku || v.id);
+
+    if (Object.keys(weightErrors).length > 0) {
+      setFieldErrors(weightErrors);
+      setError("Check the variant weight fields.");
+      setSaving(false);
+      return;
+    }
 
     const payload: ProductMultipartInput = {
       name: name.trim(),
@@ -708,8 +760,8 @@ export function ProductForm({
           <div>
             <h2 className="font-display text-2xl">Variants</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Each variant can include market prices and opening warehouse
-              stock.
+              Size, scent, color, and collection are saved with the variant.
+              The shop shows the title. Weight is the shipping weight in grams.
             </p>
           </div>
           <Button
@@ -747,19 +799,30 @@ export function ProductForm({
                 <Input
                   id={`title-${index}`}
                   value={row.title}
-                  onChange={(e) =>
-                    setVariants((rows) =>
-                      rows.map((r, i) =>
-                        i === index ? { ...r, title: e.target.value } : r,
-                      ),
-                    )
-                  }
+                  onChange={(e) => {
+                    const title = e.target.value;
+                    updateVariant(index, {
+                      title: title.trim()
+                        ? title
+                        : composedVariantTitle(row.capacity, row.scent),
+                    });
+                  }}
                 />
+                <FieldHint>
+                  Shown on the shop. Fills from capacity and scent until you
+                  type your own.
+                </FieldHint>
               </FormField>
               <FormField label="Barcode" htmlFor={`barcode-${index}`}>
                 <Input
                   id={`barcode-${index}`}
                   value={row.barcode}
+                  maxLength={100}
+                  autoComplete="off"
+                  placeholder="Scan or leave blank"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
                   onChange={(e) =>
                     setVariants((rows) =>
                       rows.map((r, i) =>
@@ -785,6 +848,98 @@ export function ProductForm({
                   }
                 />
               </FormField>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FormField label="Capacity" htmlFor={`capacity-${index}`}>
+                <Input
+                  id={`capacity-${index}`}
+                  value={row.capacity}
+                  placeholder="50g or 50ml"
+                  onChange={(e) =>
+                    updateVariant(index, { capacity: e.target.value })
+                  }
+                />
+                <FieldHint>
+                  A gram size such as 50g also fills the shipping weight.
+                  Millilitres stay in this field.
+                </FieldHint>
+              </FormField>
+              <FormField label="Scent" htmlFor={`scent-${index}`}>
+                <Input
+                  id={`scent-${index}`}
+                  value={row.scent}
+                  placeholder="Oud Noir"
+                  onChange={(e) => updateVariant(index, { scent: e.target.value })}
+                />
+              </FormField>
+              <FormField label="Color" htmlFor={`color-${index}`}>
+                <Input
+                  id={`color-${index}`}
+                  value={row.color}
+                  onChange={(e) => updateVariant(index, { color: e.target.value })}
+                />
+              </FormField>
+              <FormField label="Collection" htmlFor={`collection-${index}`}>
+                <Input
+                  id={`collection-${index}`}
+                  value={row.collection}
+                  placeholder="Main or Seasonal"
+                  onChange={(e) =>
+                    updateVariant(index, { collection: e.target.value })
+                  }
+                />
+              </FormField>
+              <FormField label="Weight (grams)" htmlFor={`weight-${index}`}>
+                <Input
+                  id={`weight-${index}`}
+                  inputMode="numeric"
+                  value={row.weightGrams}
+                  placeholder="50"
+                  onChange={(e) =>
+                    updateVariant(index, { weightGrams: e.target.value })
+                  }
+                />
+                <FieldHint error={fieldErrors[`variants.${index}.weight_grams`]}>
+                  Shipping weight in grams. Leave empty for millilitre sizes
+                  unless the package weight is known.
+                </FieldHint>
+              </FormField>
+            </div>
+
+            <div className="rounded-lg border border-border bg-paper p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-brown">
+                  Code 128
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={!row.barcode.trim()}
+                  onClick={() =>
+                    printBarcodeLabels([
+                      {
+                        title: name.trim() || "Product",
+                        subtitle: row.title.trim() || undefined,
+                        sku: row.sku.trim() || undefined,
+                        value: row.barcode.trim(),
+                      },
+                    ])
+                  }
+                >
+                  Print label
+                </Button>
+              </div>
+              {row.barcode.trim() ? (
+                <Code128Barcode value={row.barcode.trim()} className="mt-3" />
+              ) : (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Leave this blank and the catalog assigns a stable Code 128
+                  value when the variant is saved. You can also type or scan
+                  one.
+                </p>
+              )}
             </div>
 
             <div className="space-y-3 rounded-lg bg-cream/60 p-3">

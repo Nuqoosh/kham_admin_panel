@@ -145,7 +145,18 @@ export default function PricingPage() {
               searching={variantSearch.searching}
               onSearch={variantSearch.loadVariants}
               onChange={variantSearch.setVariantId}
+              onBarcode={(code) => void variantSearch.identifyBarcode(code)}
             />
+            {variantSearch.matchError ? (
+              <p className="mt-2 text-sm text-destructive">
+                {variantSearch.matchError}
+              </p>
+            ) : null}
+            {variantSearch.matchMessage ? (
+              <p className="mt-2 text-sm text-olive">
+                {variantSearch.matchMessage}
+              </p>
+            ) : null}
           </div>
 
           <FormField

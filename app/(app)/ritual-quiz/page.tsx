@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ritualQuizApi } from "@/lib/api";
 import { getFieldErrors, getFormErrorMessage } from "@/lib/form";
 import { unwrapList, useApi } from "@/lib/hooks/use-api";
@@ -10,6 +10,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
+  ProductCheckboxSelect,
+  fetchProductPickOptions,
+  type ProductPickOption,
+} from "@/components/ui/product-checkbox-select";
+import {
   Table,
   TableBody,
   TableCell,
@@ -17,6 +22,36 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+
+type WeightedProduct = {
+  product_id: number;
+  name: string;
+  slug: string;
+  weight: number;
+};
+
+function parseWeightedProducts(value: unknown): WeightedProduct[] {
+  if (!Array.isArray(value)) return [];
+  const rows: WeightedProduct[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const productId = Number(row.id ?? row.product_id);
+    if (!Number.isFinite(productId)) continue;
+    const pivot =
+      row.pivot && typeof row.pivot === "object"
+        ? (row.pivot as Record<string, unknown>)
+        : null;
+    const weight = Number(pivot?.weight ?? row.weight ?? 1);
+    rows.push({
+      product_id: productId,
+      name: String(row.name ?? `Product #${productId}`),
+      slug: String(row.slug ?? ""),
+      weight: Number.isFinite(weight) ? Math.min(100, Math.max(1, weight)) : 1,
+    });
+  }
+  return rows;
+}
 
 export default function RitualQuizPage() {
   const { data, loading, error: loadError, reload } = useApi(
@@ -38,9 +73,101 @@ export default function RitualQuizPage() {
   const [optionBusy, setOptionBusy] = useState(false);
 
   const [syncOptionId, setSyncOptionId] = useState("");
-  const [syncProducts, setSyncProducts] = useState("");
+  const [attachedProducts, setAttachedProducts] = useState<WeightedProduct[]>([]);
+  const [productOptions, setProductOptions] = useState<ProductPickOption[]>([]);
+  const [searchingProducts, setSearchingProducts] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [archiveBusyKey, setArchiveBusyKey] = useState<string | null>(null);
+
+  const quizOptions = useMemo(() => {
+    const rows: Array<{
+      id: string;
+      label: string;
+      inactive: boolean;
+      products: WeightedProduct[];
+    }> = [];
+    for (const question of questions) {
+      const options = Array.isArray(question.options)
+        ? (question.options as Record<string, unknown>[])
+        : [];
+      for (const option of options) {
+        const id = String(option.id ?? "");
+        if (!id) continue;
+        rows.push({
+          id,
+          label: `${String(question.question ?? "Question")} — ${String(option.label ?? "")}`,
+          inactive: option.is_active === false,
+          products: parseWeightedProducts(option.products),
+        });
+      }
+    }
+    return rows;
+  }, [questions]);
+
+  useEffect(() => {
+    void loadProducts("");
+  }, []);
+
+  useEffect(() => {
+    const match = quizOptions.find((option) => option.id === syncOptionId);
+    setAttachedProducts(match?.products ?? []);
+  }, [syncOptionId, quizOptions]);
+
+  async function loadProducts(search: string) {
+    setSearchingProducts(true);
+    try {
+      setProductOptions(await fetchProductPickOptions(search));
+    } catch {
+      // Keep the previous list if a search fails.
+    } finally {
+      setSearchingProducts(false);
+    }
+  }
+
+  function setProductChecked(value: string, checked: boolean) {
+    const option = productOptions.find((item) => item.value === value);
+    if (!option) return;
+    setAttachedProducts((current) => {
+      if (!checked) {
+        return current.filter((product) => product.product_id !== option.product_id);
+      }
+      if (current.some((product) => product.product_id === option.product_id)) {
+        return current;
+      }
+      return [
+        ...current,
+        {
+          product_id: option.product_id,
+          name: option.name,
+          slug: option.slug,
+          weight: 1,
+        },
+      ];
+    });
+  }
+
+  function setVisibleProductsChecked(values: string[], checked: boolean) {
+    const visible = new Set(values);
+    setAttachedProducts((current) => {
+      if (!checked) {
+        return current.filter((product) => !visible.has(String(product.product_id)));
+      }
+      const next = [...current];
+      for (const value of values) {
+        const option = productOptions.find((item) => item.value === value);
+        if (!option || next.some((product) => product.product_id === option.product_id)) {
+          continue;
+        }
+        next.push({
+          product_id: option.product_id,
+          name: option.name,
+          slug: option.slug,
+          weight: 1,
+        });
+      }
+      return next;
+    });
+  }
 
   async function createQuestion(e: React.FormEvent) {
     e.preventDefault();
@@ -88,22 +215,16 @@ export default function RitualQuizPage() {
 
   async function syncOptionProducts(e: React.FormEvent) {
     e.preventDefault();
+    if (!syncOptionId) return;
     setSyncBusy(true);
     setError(null);
     try {
-      const products = syncProducts
-        .split(/[\n,]+/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => {
-          const [idPart, weightPart] = line.split(":").map((s) => s.trim());
-          return {
-            product_id: Number(idPart),
-            weight: Number(weightPart || 1),
-          };
-        });
-      await ritualQuizApi.syncOptionProducts(syncOptionId, { products });
-      setSyncProducts("");
+      await ritualQuizApi.syncOptionProducts(syncOptionId, {
+        products: attachedProducts.map((product) => ({
+          product_id: product.product_id,
+          weight: Math.min(100, Math.max(1, Number(product.weight) || 1)),
+        })),
+      });
       reload();
     } catch (err) {
       setError(getFormErrorMessage(err));
@@ -224,27 +345,89 @@ export default function RitualQuizPage() {
       </form>
 
       <form onSubmit={syncOptionProducts} className="space-y-4 rounded-xl bg-paper p-6 ring-1 ring-border">
-        <h2 className="font-display text-2xl">Sync option products</h2>
+        <h2 className="font-display text-2xl">Option products</h2>
         <p className="text-sm text-muted-foreground">
-          Format: one `product_id:weight` per line (weight 1–100).
+          Choose an answer, then check the products to attach. Uncheck a product to remove it. Weight is 1–100 and decides how strongly that answer recommends the product.
         </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
-            Option ID
-            <Input className="mt-2" required value={syncOptionId} onChange={(e) => setSyncOptionId(e.target.value)} />
-          </label>
-          <label className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
-            Products
-            <textarea
-              className="mt-2 min-h-24 w-full rounded-xl border border-border bg-paper px-4 py-3 text-sm"
-              required
-              value={syncProducts}
-              onChange={(e) => setSyncProducts(e.target.value)}
-              placeholder={"12:3\n45:1"}
-            />
-          </label>
-        </div>
-        <Button type="submit" disabled={syncBusy}>{syncBusy ? "Saving…" : "Sync products"}</Button>
+        <label className="block text-xs uppercase tracking-[0.14em] text-muted-foreground">
+          Option
+          <select
+            className="mt-2 h-11 w-full rounded-full border border-border bg-paper px-4 text-sm normal-case tracking-normal"
+            required
+            value={syncOptionId}
+            onChange={(e) => setSyncOptionId(e.target.value)}
+          >
+            <option value="">Select an option</option>
+            {quizOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+                {option.inactive ? " (archived)" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <ProductCheckboxSelect
+          options={productOptions}
+          selectedValues={attachedProducts.map((product) => String(product.product_id))}
+          placeholder={syncOptionId ? "Select products" : "Select an option first"}
+          disabled={!syncOptionId}
+          searching={searchingProducts}
+          onSearch={(query) => void loadProducts(query)}
+          onToggle={setProductChecked}
+          onToggleVisible={setVisibleProductsChecked}
+        />
+        {syncOptionId && attachedProducts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No products attached.</p>
+        ) : null}
+        {attachedProducts.length > 0 ? (
+          <ul className="divide-y divide-border rounded-xl ring-1 ring-border">
+            {attachedProducts.map((product) => (
+              <li key={product.product_id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{product.name}</span>
+                  {product.slug ? (
+                    <span className="block truncate text-xs text-muted-foreground">{product.slug}</span>
+                  ) : null}
+                </span>
+                <label className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
+                  Weight
+                  <Input
+                    className="mt-2 w-24"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={String(product.weight)}
+                    onChange={(e) => {
+                      const weight = Number(e.target.value);
+                      setAttachedProducts((current) =>
+                        current.map((item) =>
+                          item.product_id === product.product_id
+                            ? { ...item, weight: Number.isFinite(weight) ? weight : 1 }
+                            : item,
+                        ),
+                      );
+                    }}
+                  />
+                </label>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setAttachedProducts((current) =>
+                      current.filter((item) => item.product_id !== product.product_id),
+                    )
+                  }
+                >
+                  Remove
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <Button type="submit" disabled={syncBusy || !syncOptionId}>
+          {syncBusy ? "Saving…" : "Save products"}
+        </Button>
       </form>
 
       {loading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
@@ -282,15 +465,23 @@ export default function RitualQuizPage() {
                       {options.map((o) => {
                         const oId = String(o.id);
                         const inactive = o.is_active === false;
+                        const productNames = parseWeightedProducts(o.products).map(
+                          (product) => product.name,
+                        );
                         return (
                           <li
                             key={oId}
                             className="flex flex-wrap items-center gap-2"
                           >
                             <span className={inactive ? "text-muted-foreground" : undefined}>
-                              #{oId} {String(o.label ?? "")}
+                              {String(o.label ?? "")}
                               {inactive ? " (archived)" : ""}
                             </span>
+                            {productNames.length > 0 ? (
+                              <span className="basis-full text-xs text-muted-foreground">
+                                {productNames.join(", ")}
+                              </span>
+                            ) : null}
                             {!inactive ? (
                               <Button
                                 type="button"

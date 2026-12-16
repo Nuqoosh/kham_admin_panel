@@ -10,7 +10,6 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
-import { BarcodeScanButton } from "@/components/barcode/barcode-scan-button";
 import {
   Table,
   TableBody,
@@ -92,12 +91,6 @@ export default function ProductsPage() {
             onDebouncedChange={onDebouncedSearch}
             placeholder="Search name, SKU, or barcode"
             className="w-72 max-w-full"
-          />
-          <BarcodeScanButton
-            onScan={(code) => {
-              setSearch(code);
-              setQuery(code);
-            }}
           />
           <Button
             type="button"

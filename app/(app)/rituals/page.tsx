@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { productsApi, ritualsApi, type RitualInput } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { ritualsApi, type RitualInput } from "@/lib/api";
 import { getFieldErrors, getFormErrorMessage, slugify } from "@/lib/form";
 import { parsePagination, unwrapList, useApi } from "@/lib/hooks/use-api";
 import { FormAlert } from "@/components/form-alert";
@@ -13,9 +13,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
-  SearchableSelect,
-  type SearchableOption,
-} from "@/components/ui/searchable-select";
+  ProductCheckboxSelect,
+  fetchProductPickOptions,
+  type ProductPickOption,
+} from "@/components/ui/product-checkbox-select";
 import {
   Table,
   TableBody,
@@ -32,8 +33,6 @@ type AttachedProduct = {
   name: string;
   slug: string;
 };
-
-type ProductOption = SearchableOption & AttachedProduct;
 
 function parseAttachedProducts(value: unknown): AttachedProduct[] {
   if (!Array.isArray(value)) return [];
@@ -52,25 +51,6 @@ function parseAttachedProducts(value: unknown): AttachedProduct[] {
   return rows;
 }
 
-function toProductOptions(rows: Record<string, unknown>[]): ProductOption[] {
-  const options: ProductOption[] = [];
-  for (const row of rows) {
-    const productId = Number(row.id);
-    if (!Number.isFinite(productId)) continue;
-    const name = String(row.name ?? `Product #${productId}`);
-    const slug = String(row.slug ?? "");
-    options.push({
-      value: String(productId),
-      label: slug ? `${name} · ${slug}` : name,
-      keywords: `${name} ${slug}`,
-      product_id: productId,
-      name,
-      slug,
-    });
-  }
-  return options;
-}
-
 export default function RitualsPage() {
   const [page, setPage] = useState(1);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -82,8 +62,7 @@ export default function RitualsPage() {
   const [sortOrder, setSortOrder] = useState("0");
   const [isPublished, setIsPublished] = useState(false);
   const [attachedProducts, setAttachedProducts] = useState<AttachedProduct[]>([]);
-  const [productOptions, setProductOptions] = useState<ProductOption[]>([]);
-  const [pickerValue, setPickerValue] = useState("");
+  const [productOptions, setProductOptions] = useState<ProductPickOption[]>([]);
   const [searchingProducts, setSearchingProducts] = useState(false);
   const [linksReady, setLinksReady] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -98,15 +77,6 @@ export default function RitualsPage() {
   const items = unwrapList(data);
   const pagination = parsePagination(meta, data, PER_PAGE);
 
-  const pickerOptions = useMemo(
-    () =>
-      productOptions.filter(
-        (option) =>
-          !attachedProducts.some((product) => product.product_id === option.product_id),
-      ),
-    [productOptions, attachedProducts],
-  );
-
   useEffect(() => {
     void loadProducts("");
   }, []);
@@ -114,12 +84,7 @@ export default function RitualsPage() {
   async function loadProducts(search: string) {
     setSearchingProducts(true);
     try {
-      const res = await productsApi.list({
-        search: search.trim() || undefined,
-        status: "active",
-        per_page: 50,
-      });
-      setProductOptions(toProductOptions(unwrapList(res.data)));
+      setProductOptions(await fetchProductPickOptions(search));
     } catch {
       // Keep the previous list if a search fails.
     } finally {
@@ -138,7 +103,6 @@ export default function RitualsPage() {
     setSortOrder("0");
     setIsPublished(false);
     setAttachedProducts([]);
-    setPickerValue("");
     setLinksReady(true);
     setError(null);
     setFieldErrors({});
@@ -160,7 +124,6 @@ export default function RitualsPage() {
     const request = ++detailRequest.current;
     fillForm(row);
     setAttachedProducts([]);
-    setPickerValue("");
     setLinksReady(false);
     setError(null);
     setFieldErrors({});
@@ -180,10 +143,13 @@ export default function RitualsPage() {
     }
   }
 
-  function addProduct(value: string) {
+  function setProductChecked(value: string, checked: boolean) {
     const option = productOptions.find((item) => item.value === value);
     if (!option) return;
     setAttachedProducts((current) => {
+      if (!checked) {
+        return current.filter((product) => product.product_id !== option.product_id);
+      }
       if (current.some((product) => product.product_id === option.product_id)) {
         return current;
       }
@@ -196,7 +162,28 @@ export default function RitualsPage() {
         },
       ];
     });
-    setPickerValue("");
+  }
+
+  function setVisibleProductsChecked(values: string[], checked: boolean) {
+    const visible = new Set(values);
+    setAttachedProducts((current) => {
+      if (!checked) {
+        return current.filter((product) => !visible.has(String(product.product_id)));
+      }
+      const next = [...current];
+      for (const value of values) {
+        const option = productOptions.find((item) => item.value === value);
+        if (!option || next.some((product) => product.product_id === option.product_id)) {
+          continue;
+        }
+        next.push({
+          product_id: option.product_id,
+          name: option.name,
+          slug: option.slug,
+        });
+      }
+      return next;
+    });
   }
 
   function moveProduct(index: number, direction: -1 | 1) {
@@ -293,19 +280,18 @@ export default function RitualsPage() {
           <div>
             <h3 className="text-xs uppercase tracking-[0.14em] text-muted-foreground">Products</h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Attach catalog products to this ritual. The order here is the order on the storefront.
+              Check products to attach them. Uncheck a product to remove it. The order here is the order on the storefront.
             </p>
           </div>
-          <SearchableSelect
-            value={pickerValue}
-            options={pickerOptions}
-            placeholder={linksReady ? "Add a product" : "Loading attached products…"}
-            searchPlaceholder="Search name or slug"
-            emptyMessage="No products found."
+          <ProductCheckboxSelect
+            options={productOptions}
+            selectedValues={attachedProducts.map((product) => String(product.product_id))}
+            placeholder={linksReady ? "Select products" : "Loading attached products…"}
             disabled={!linksReady}
             searching={searchingProducts}
             onSearch={(query) => void loadProducts(query)}
-            onChange={addProduct}
+            onToggle={setProductChecked}
+            onToggleVisible={setVisibleProductsChecked}
           />
           {attachedProducts.length === 0 ? (
             <p className="text-sm text-muted-foreground">No products attached.</p>

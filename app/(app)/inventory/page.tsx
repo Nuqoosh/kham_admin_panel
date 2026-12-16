@@ -26,7 +26,6 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { Code128Barcode } from "@/components/barcode/code128-barcode";
-import { BarcodeScanButton } from "@/components/barcode/barcode-scan-button";
 import { printBarcodeLabels } from "@/lib/barcode/print-labels";
 
 const MOVEMENT_TYPES = [
@@ -239,12 +238,6 @@ export default function InventoryPage() {
               e.preventDefault();
               const code = e.currentTarget.value.trim();
               if (!code) return;
-              void variantSearch.identifyBarcode(code);
-            }}
-          />
-          <BarcodeScanButton
-            onScan={(code) => {
-              setScanValue(code);
               void variantSearch.identifyBarcode(code);
             }}
           />

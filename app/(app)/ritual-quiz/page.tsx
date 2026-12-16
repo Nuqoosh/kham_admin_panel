@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { productsApi, ritualQuizApi } from "@/lib/api";
+import { ritualQuizApi } from "@/lib/api";
 import { getFieldErrors, getFormErrorMessage } from "@/lib/form";
 import { unwrapList, useApi } from "@/lib/hooks/use-api";
 import { FormAlert } from "@/components/form-alert";
@@ -10,9 +10,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
-  SearchableSelect,
-  type SearchableOption,
-} from "@/components/ui/searchable-select";
+  ProductCheckboxSelect,
+  fetchProductPickOptions,
+  type ProductPickOption,
+} from "@/components/ui/product-checkbox-select";
 import {
   Table,
   TableBody,
@@ -27,12 +28,6 @@ type WeightedProduct = {
   name: string;
   slug: string;
   weight: number;
-};
-
-type ProductOption = SearchableOption & {
-  product_id: number;
-  name: string;
-  slug: string;
 };
 
 function parseWeightedProducts(value: unknown): WeightedProduct[] {
@@ -58,25 +53,6 @@ function parseWeightedProducts(value: unknown): WeightedProduct[] {
   return rows;
 }
 
-function toProductOptions(rows: Record<string, unknown>[]): ProductOption[] {
-  const options: ProductOption[] = [];
-  for (const row of rows) {
-    const productId = Number(row.id);
-    if (!Number.isFinite(productId)) continue;
-    const name = String(row.name ?? `Product #${productId}`);
-    const slug = String(row.slug ?? "");
-    options.push({
-      value: String(productId),
-      label: slug ? `${name} · ${slug}` : name,
-      keywords: `${name} ${slug}`,
-      product_id: productId,
-      name,
-      slug,
-    });
-  }
-  return options;
-}
-
 export default function RitualQuizPage() {
   const { data, loading, error: loadError, reload } = useApi(
     () => ritualQuizApi.listQuestions(),
@@ -98,8 +74,7 @@ export default function RitualQuizPage() {
 
   const [syncOptionId, setSyncOptionId] = useState("");
   const [attachedProducts, setAttachedProducts] = useState<WeightedProduct[]>([]);
-  const [productOptions, setProductOptions] = useState<ProductOption[]>([]);
-  const [pickerValue, setPickerValue] = useState("");
+  const [productOptions, setProductOptions] = useState<ProductPickOption[]>([]);
   const [searchingProducts, setSearchingProducts] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [archiveBusyKey, setArchiveBusyKey] = useState<string | null>(null);
@@ -129,15 +104,6 @@ export default function RitualQuizPage() {
     return rows;
   }, [questions]);
 
-  const pickerOptions = useMemo(
-    () =>
-      productOptions.filter(
-        (option) =>
-          !attachedProducts.some((product) => product.product_id === option.product_id),
-      ),
-    [productOptions, attachedProducts],
-  );
-
   useEffect(() => {
     void loadProducts("");
   }, []);
@@ -145,18 +111,12 @@ export default function RitualQuizPage() {
   useEffect(() => {
     const match = quizOptions.find((option) => option.id === syncOptionId);
     setAttachedProducts(match?.products ?? []);
-    setPickerValue("");
   }, [syncOptionId, quizOptions]);
 
   async function loadProducts(search: string) {
     setSearchingProducts(true);
     try {
-      const res = await productsApi.list({
-        search: search.trim() || undefined,
-        status: "active",
-        per_page: 50,
-      });
-      setProductOptions(toProductOptions(unwrapList(res.data)));
+      setProductOptions(await fetchProductPickOptions(search));
     } catch {
       // Keep the previous list if a search fails.
     } finally {
@@ -164,10 +124,13 @@ export default function RitualQuizPage() {
     }
   }
 
-  function addProduct(value: string) {
+  function setProductChecked(value: string, checked: boolean) {
     const option = productOptions.find((item) => item.value === value);
     if (!option) return;
     setAttachedProducts((current) => {
+      if (!checked) {
+        return current.filter((product) => product.product_id !== option.product_id);
+      }
       if (current.some((product) => product.product_id === option.product_id)) {
         return current;
       }
@@ -181,7 +144,29 @@ export default function RitualQuizPage() {
         },
       ];
     });
-    setPickerValue("");
+  }
+
+  function setVisibleProductsChecked(values: string[], checked: boolean) {
+    const visible = new Set(values);
+    setAttachedProducts((current) => {
+      if (!checked) {
+        return current.filter((product) => !visible.has(String(product.product_id)));
+      }
+      const next = [...current];
+      for (const value of values) {
+        const option = productOptions.find((item) => item.value === value);
+        if (!option || next.some((product) => product.product_id === option.product_id)) {
+          continue;
+        }
+        next.push({
+          product_id: option.product_id,
+          name: option.name,
+          slug: option.slug,
+          weight: 1,
+        });
+      }
+      return next;
+    });
   }
 
   async function createQuestion(e: React.FormEvent) {
@@ -362,7 +347,7 @@ export default function RitualQuizPage() {
       <form onSubmit={syncOptionProducts} className="space-y-4 rounded-xl bg-paper p-6 ring-1 ring-border">
         <h2 className="font-display text-2xl">Option products</h2>
         <p className="text-sm text-muted-foreground">
-          Choose an answer, then attach products. Weight is 1–100 and decides how strongly that answer recommends the product.
+          Choose an answer, then check the products to attach. Uncheck a product to remove it. Weight is 1–100 and decides how strongly that answer recommends the product.
         </p>
         <label className="block text-xs uppercase tracking-[0.14em] text-muted-foreground">
           Option
@@ -381,16 +366,15 @@ export default function RitualQuizPage() {
             ))}
           </select>
         </label>
-        <SearchableSelect
-          value={pickerValue}
-          options={pickerOptions}
-          placeholder={syncOptionId ? "Add a product" : "Select an option first"}
-          searchPlaceholder="Search name or slug"
-          emptyMessage="No products found."
+        <ProductCheckboxSelect
+          options={productOptions}
+          selectedValues={attachedProducts.map((product) => String(product.product_id))}
+          placeholder={syncOptionId ? "Select products" : "Select an option first"}
           disabled={!syncOptionId}
           searching={searchingProducts}
           onSearch={(query) => void loadProducts(query)}
-          onChange={addProduct}
+          onToggle={setProductChecked}
+          onToggleVisible={setVisibleProductsChecked}
         />
         {syncOptionId && attachedProducts.length === 0 ? (
           <p className="text-sm text-muted-foreground">No products attached.</p>

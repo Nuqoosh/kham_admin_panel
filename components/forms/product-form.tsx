@@ -29,7 +29,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { SelectNative } from "@/components/ui/select-native";
 import { SearchableMultiSelect } from "@/components/ui/searchable-multi-select";
 import { Code128Barcode } from "@/components/barcode/code128-barcode";
-import { BarcodeScanButton } from "@/components/barcode/barcode-scan-button";
 import { printBarcodeLabels } from "@/lib/barcode/print-labels";
 import {
   composedVariantTitle,
@@ -815,35 +814,23 @@ export function ProductForm({
                 </FieldHint>
               </FormField>
               <FormField label="Barcode" htmlFor={`barcode-${index}`}>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id={`barcode-${index}`}
-                    value={row.barcode}
-                    maxLength={100}
-                    autoComplete="off"
-                    placeholder="Scan or leave blank"
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") e.preventDefault();
-                    }}
-                    onChange={(e) =>
-                      setVariants((rows) =>
-                        rows.map((r, i) =>
-                          i === index ? { ...r, barcode: e.target.value } : r,
-                        ),
-                      )
-                    }
-                  />
-                  <BarcodeScanButton
-                    compact
-                    onScan={(code) =>
-                      setVariants((rows) =>
-                        rows.map((r, i) =>
-                          i === index ? { ...r, barcode: code } : r,
-                        ),
-                      )
-                    }
-                  />
-                </div>
+                <Input
+                  id={`barcode-${index}`}
+                  value={row.barcode}
+                  maxLength={100}
+                  autoComplete="off"
+                  placeholder="Scan or leave blank"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
+                  onChange={(e) =>
+                    setVariants((rows) =>
+                      rows.map((r, i) =>
+                        i === index ? { ...r, barcode: e.target.value } : r,
+                      ),
+                    )
+                  }
+                />
               </FormField>
               <FormField label="Cost price" htmlFor={`cost-${index}`}>
                 <Input

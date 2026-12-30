@@ -36,6 +36,9 @@ function humanizeServerMessage(message: string): string {
   const msg = message.trim();
   if (!msg) return msg;
 
+  if (/Duplicate entry/i.test(msg) && /manager_barcode/i.test(msg)) {
+    return "A manager barcode is already assigned to another variant. Use a unique 12-digit manager barcode.";
+  }
   if (/Duplicate entry/i.test(msg) && /barcode/i.test(msg)) {
     return "A variant barcode is already in use. Use a unique barcode or leave it blank.";
   }

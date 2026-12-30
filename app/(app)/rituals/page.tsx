@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ritualsApi, type RitualInput } from "@/lib/api";
+import { cmsImageFileError, cmsResourceId } from "@/lib/cms-image";
 import { getFieldErrors, getFormErrorMessage, slugify } from "@/lib/form";
 import { parsePagination, unwrapList, useApi } from "@/lib/hooks/use-api";
+import { CmsImageField } from "@/components/cms-image-field";
 import { FormAlert } from "@/components/form-alert";
 import { PageHeader } from "@/components/page-header";
 import { TableActions } from "@/components/table-actions";
@@ -59,6 +61,8 @@ export default function RitualsPage() {
   const [titleAr, setTitleAr] = useState("");
   const [description, setDescription] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageFieldKey, setImageFieldKey] = useState(0);
   const [sortOrder, setSortOrder] = useState("0");
   const [isPublished, setIsPublished] = useState(false);
   const [attachedProducts, setAttachedProducts] = useState<AttachedProduct[]>([]);
@@ -100,6 +104,8 @@ export default function RitualsPage() {
     setTitleAr("");
     setDescription("");
     setImageUrl("");
+    setImageFile(null);
+    setImageFieldKey((key) => key + 1);
     setSortOrder("0");
     setIsPublished(false);
     setAttachedProducts([]);
@@ -115,6 +121,8 @@ export default function RitualsPage() {
     setTitleAr(String(row.title_ar ?? ""));
     setDescription(String(row.description ?? ""));
     setImageUrl(String(row.image_url ?? ""));
+    setImageFile(null);
+    setImageFieldKey((key) => key + 1);
     setSortOrder(String(row.sort_order ?? 0));
     setIsPublished(Boolean(row.is_published));
   }
@@ -200,6 +208,13 @@ export default function RitualsPage() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!linksReady) return;
+    if (imageFile) {
+      const fileError = cmsImageFileError(imageFile);
+      if (fileError) {
+        setError(fileError);
+        return;
+      }
+    }
     setBusy(true);
     setError(null);
     setFieldErrors({});
@@ -217,13 +232,41 @@ export default function RitualsPage() {
       })),
     };
     try {
+      let ritualId = editingId;
       if (editingId) await ritualsApi.update(editingId, payload);
-      else await ritualsApi.create(payload);
+      else {
+        const created = await ritualsApi.create(payload);
+        ritualId = cmsResourceId(created.data);
+      }
+      if (imageFile && ritualId) {
+        await ritualsApi.uploadImage(ritualId, imageFile);
+      }
       resetForm();
       reload();
     } catch (err) {
       setError(getFormErrorMessage(err));
       setFieldErrors(getFieldErrors(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeImage() {
+    if (!editingId) {
+      setImageFile(null);
+      setImageUrl("");
+      return;
+    }
+    if (!confirm("Remove this ritual image?")) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await ritualsApi.removeImage(editingId);
+      setImageFile(null);
+      setImageUrl("");
+      reload();
+    } catch (err) {
+      setError(getFormErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -262,10 +305,20 @@ export default function RitualsPage() {
             Sort order
             <Input className="mt-2" type="number" min={0} value={sortOrder} onChange={(e) => setSortOrder(e.target.value)} />
           </label>
-          <label className="text-xs uppercase tracking-[0.14em] text-muted-foreground sm:col-span-2">
-            Image URL
-            <Input className="mt-2" value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} />
-          </label>
+          <div className="sm:col-span-2">
+            <CmsImageField
+              id="ritual-image"
+              label="Ritual image"
+              imageUrl={imageUrl}
+              file={imageFile}
+              disabled={busy}
+              hint="JPG, PNG, or WebP up to 8 MB."
+              resetKey={imageFieldKey}
+              onFile={setImageFile}
+              onUrlChange={setImageUrl}
+              onRemove={() => void removeImage()}
+            />
+          </div>
           <label className="text-xs uppercase tracking-[0.14em] text-muted-foreground sm:col-span-2">
             Description
             <Textarea className="mt-2 min-h-24 rounded-xl" value={description} onChange={(e) => setDescription(e.target.value)} />

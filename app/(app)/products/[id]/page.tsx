@@ -419,6 +419,7 @@ export default function ProductDetailPage() {
                   <TableHead>SKU</TableHead>
                   <TableHead>Title</TableHead>
                   <TableHead>Barcode</TableHead>
+                  <TableHead>Manager barcode</TableHead>
                   <TableHead>Cost</TableHead>
                   <TableHead>Prices</TableHead>
                   <TableHead>Stock</TableHead>
@@ -428,7 +429,7 @@ export default function ProductDetailPage() {
                 {variants.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={6}
+                      colSpan={7}
                       className="py-10 text-center text-muted-foreground"
                     >
                       No variants.
@@ -482,6 +483,9 @@ export default function ProductDetailPage() {
                           ) : (
                             "—"
                           )}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs tracking-wide">
+                          {String(v.manager_barcode ?? "").trim() || "—"}
                         </TableCell>
                         <TableCell className="tabular-nums">
                           {v.cost_price != null && v.cost_price !== ""

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   catalogApi,
+  checkoutApi,
   customersApi,
   ordersApi,
   productsApi,
@@ -65,6 +66,9 @@ export default function NewOrderPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [quoteBusy, setQuoteBusy] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quote, setQuote] = useState<Record<string, unknown> | null>(null);
 
   const warehousesForMarket = useMemo(() => {
     if (!marketId) return warehouseItems;
@@ -197,18 +201,57 @@ export default function NewOrderPage() {
     });
   }, [selectableVariantKey]);
 
+  function orderItems() {
+    return lines
+      .map((l) => ({
+        variant_id: Number(l.variant_id),
+        quantity: Number(l.quantity),
+      }))
+      .filter((l) => l.variant_id && l.quantity > 0);
+  }
+
+  async function calculateQuote() {
+    const items = orderItems();
+    if (!marketId || items.length === 0 || !city.trim() || countryCode.trim().length !== 2) {
+      setQuoteError("Select a market, at least one item, city, and country first.");
+      return;
+    }
+    setQuoteBusy(true);
+    setQuoteError(null);
+    try {
+      const res = await checkoutApi.quote({
+        market_id: Number(marketId),
+        coupon_code: emptyToNull(couponCode),
+        items,
+        shipping_address: {
+          country_code: countryCode.trim().toUpperCase(),
+          city: city.trim(),
+        },
+      });
+      const data = (res.data ?? {}) as Record<string, unknown>;
+      setQuote(data);
+      const shipping = data.shipping as Record<string, unknown> | undefined;
+      if (shipping?.shipping_total != null) {
+        setShippingTotal(String(shipping.shipping_total));
+      }
+      if (data.tax_total != null && data.tax_total !== "") {
+        setTaxTotal(String(data.tax_total));
+      }
+    } catch (err) {
+      setQuote(null);
+      setQuoteError(getFormErrorMessage(err));
+    } finally {
+      setQuoteBusy(false);
+    }
+  }
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setError(null);
     setFieldErrors({});
 
-    const items = lines
-      .map((l) => ({
-        variant_id: Number(l.variant_id),
-        quantity: Number(l.quantity),
-      }))
-      .filter((l) => l.variant_id && l.quantity > 0);
+    const items = orderItems();
 
     const payload: OrderRequest = {
       customer_id: customerId ? Number(customerId) : null,
@@ -337,7 +380,6 @@ export default function NewOrderPage() {
             />
           </FormField>
         </div>
-
         <FormField label="Notes" htmlFor="notes">
           <Textarea
             id="notes"
@@ -532,6 +574,54 @@ export default function NewOrderPage() {
             </SelectNative>
           </FormField>
         </div>
+      </div>
+
+      <div className="space-y-4 rounded-xl bg-paper p-6 ring-1 ring-border">
+        <h2 className="font-display text-2xl">Quote</h2>
+        <p className="text-sm text-muted-foreground">
+          Calculate shipping and tax from the selected market, items, city,
+          country, and coupon. Shipping and tax fields stay editable after the
+          quote.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void calculateQuote()}
+          disabled={quoteBusy}
+        >
+          {quoteBusy ? "Calculating…" : "Calculate quote"}
+        </Button>
+        {quoteError ? (
+          <p className="text-sm text-destructive">{quoteError}</p>
+        ) : null}
+        {quote ? (
+          <div className="grid gap-3 rounded-lg border border-border p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              ["Subtotal", quote.subtotal],
+              ["Discount", quote.discount_total],
+              [
+                "Shipping",
+                (quote.shipping as Record<string, unknown> | undefined)
+                  ?.shipping_total,
+              ],
+              ["Tax preview", quote.tax_total ?? "—"],
+              ["Tax status", quote.tax_status],
+              [
+                "Final payable",
+                quote.is_final_payable_total ? "Yes" : "Provisional",
+              ],
+            ].map(([label, value]) => (
+              <div key={String(label)}>
+                <p className="text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
+                  {String(label)}
+                </p>
+                <p className="mt-1 tabular-nums">
+                  {value == null ? "—" : String(value)}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       <div className="flex flex-wrap gap-3">

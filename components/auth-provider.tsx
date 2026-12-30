@@ -24,12 +24,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const isPublicAuthPage =
+    pathname === "/login" ||
+    pathname === "/forgot-password" ||
+    pathname === "/reset-password";
+
   useEffect(() => {
     if (!hydrated) return;
 
     const isLogin = pathname === "/login";
     const target =
-      !token && !isLogin ? "/login" : token && isLogin ? "/" : null;
+      !token && !isPublicAuthPage ? "/login" : token && isLogin ? "/" : null;
 
     if (!target) {
       redirectingTo.current = null;
@@ -40,7 +45,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (redirectingTo.current === target) return;
     redirectingTo.current = target;
     router.replace(target);
-  }, [hydrated, token, pathname, router]);
+  }, [hydrated, token, pathname, router, isPublicAuthPage]);
 
   // Only block on first hydrate — don't unmount the app during login↔home redirects.
   if (!hydrated) {
@@ -51,7 +56,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!token && pathname !== "/login") {
+  if (!token && !isPublicAuthPage) {
     return (
       <div className="grid min-h-screen place-items-center bg-cream text-muted-foreground">
         <p className="text-xs uppercase tracking-[0.2em]">Loading KHAM…</p>

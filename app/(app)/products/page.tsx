@@ -89,7 +89,7 @@ export default function ProductsPage() {
             value={search}
             onChange={setSearch}
             onDebouncedChange={onDebouncedSearch}
-            placeholder="Search name, SKU, or barcode"
+            placeholder="Search name, SKU, barcode, or manager barcode"
             className="w-72 max-w-full"
           />
           <Button

@@ -6,8 +6,12 @@ export const metadata: Metadata = {
   title: "KHAM Cairo",
   description: "KHAM Cairo commerce admin dashboard",
   icons: {
-    icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
-    shortcut: "/favicon.svg",
+    icon: [
+      { url: "/brand/kham-cairo-favicon.ico", sizes: "any" },
+      { url: "/brand/kham-cairo-favicon.png", type: "image/png" },
+    ],
+    shortcut: "/brand/kham-cairo-favicon.ico",
+    apple: "/brand/kham-cairo-favicon.png",
   },
 };
 

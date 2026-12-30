@@ -50,6 +50,29 @@ export default function FinancePage() {
   const [expenseBusy, setExpenseBusy] = useState(false);
   const [expenseError, setExpenseError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+
+  function resetExpenseForm() {
+    setEditingExpenseId(null);
+    setCategory("");
+    setDescription("");
+    setAmount("");
+    setIncurredOn("");
+    setReference("");
+    setFieldErrors({});
+    setExpenseError(null);
+  }
+
+  function startEditExpense(row: Record<string, unknown>) {
+    setEditingExpenseId(String(row.id));
+    setCategory(String(row.category ?? ""));
+    setDescription(String(row.description ?? ""));
+    setAmount(String(row.amount ?? ""));
+    setIncurredOn(String(row.incurred_on ?? "").slice(0, 10));
+    setReference(String(row.reference ?? ""));
+    setFieldErrors({});
+    setExpenseError(null);
+  }
 
   async function loadReport() {
     if (!marketId) {
@@ -97,25 +120,28 @@ export default function FinancePage() {
     }
   }
 
-  async function createExpense(e: React.FormEvent) {
+  async function saveExpense(e: React.FormEvent) {
     e.preventDefault();
     setExpenseBusy(true);
     setExpenseError(null);
     setFieldErrors({});
     try {
-      await financeApi.createExpense({
-        market_id: Number(marketId),
+      const payload = {
         category: category.trim(),
         description: description.trim(),
         amount: Number(amount),
         incurred_on: incurredOn,
         reference: reference.trim() || null,
-      });
-      setCategory("");
-      setDescription("");
-      setAmount("");
-      setIncurredOn("");
-      setReference("");
+      };
+      if (editingExpenseId) {
+        await financeApi.updateExpense(editingExpenseId, payload);
+      } else {
+        await financeApi.createExpense({
+          market_id: Number(marketId),
+          ...payload,
+        });
+      }
+      resetExpenseForm();
       expenses.reload();
     } catch (err) {
       setExpenseError(getFormErrorMessage(err));
@@ -211,7 +237,10 @@ export default function FinancePage() {
 
       <section className="space-y-4">
         <h2 className="font-display text-2xl">Expenses</h2>
-        <form onSubmit={createExpense} className="space-y-4 rounded-xl bg-paper p-6 ring-1 ring-border">
+        <form onSubmit={saveExpense} className="space-y-4 rounded-xl bg-paper p-6 ring-1 ring-border">
+          <h3 className="font-display text-xl">
+            {editingExpenseId ? `Edit expense #${editingExpenseId}` : "Add expense"}
+          </h3>
           <FormAlert error={expenseError} fieldErrors={fieldErrors} />
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
@@ -235,10 +264,24 @@ export default function FinancePage() {
               <Input className="mt-2" value={reference} onChange={(e) => setReference(e.target.value)} />
             </label>
           </div>
-          <Button type="submit" disabled={expenseBusy || !marketId}>
-            {expenseBusy ? "Saving…" : "Add expense"}
-          </Button>
-          {!marketId ? (
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="submit"
+              disabled={expenseBusy || (!editingExpenseId && !marketId)}
+            >
+              {expenseBusy
+                ? "Saving…"
+                : editingExpenseId
+                  ? "Save expense"
+                  : "Add expense"}
+            </Button>
+            {editingExpenseId ? (
+              <Button type="button" variant="outline" onClick={resetExpenseForm}>
+                Cancel edit
+              </Button>
+            ) : null}
+          </div>
+          {!marketId && !editingExpenseId ? (
             <p className="text-xs text-muted-foreground">Select a market above to add expenses.</p>
           ) : null}
         </form>
@@ -275,17 +318,30 @@ export default function FinancePage() {
                     {String(row.amount ?? "—")} {String(row.currency_code ?? "")}
                   </TableCell>
                   <TableCell>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={async () => {
-                        await financeApi.removeExpense(String(row.id));
-                        expenses.reload();
-                      }}
-                    >
-                      Archive
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => startEditExpense(row)}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          await financeApi.removeExpense(String(row.id));
+                          if (editingExpenseId === String(row.id)) {
+                            resetExpenseForm();
+                          }
+                          expenses.reload();
+                        }}
+                      >
+                        Archive
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))

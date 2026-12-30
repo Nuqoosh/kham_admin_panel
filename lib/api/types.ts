@@ -70,6 +70,7 @@ export type ProductVariantInput = {
   id?: number;
   sku: string;
   barcode?: string | null;
+  manager_barcode?: string | null;
   title?: string | null;
   option_values?: Record<string, unknown> | null;
   weight_grams?: number | null;
@@ -267,11 +268,26 @@ export type ResetPasswordRequest = {
 /** Homepage CMS */
 export type HomepageSectionType =
   | "hero"
+  | "build_your_routine"
+  | "parallax"
   | "banner"
   | "featured"
   | "promotion"
   | "editorial"
   | "custom";
+
+export type HomepageHeroSlideInput = {
+  heading_en: string;
+  heading_ar?: string | null;
+  subheading_en?: string | null;
+  subheading_ar?: string | null;
+  button_text_en?: string | null;
+  button_text_ar?: string | null;
+  button_url?: string | null;
+  background_image_url: string;
+  sort_order?: number;
+  is_published?: boolean;
+};
 
 export type HomepageSectionInput = {
   key: string;

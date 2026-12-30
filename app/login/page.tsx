@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { ApiClientError } from "@/lib/api";
@@ -205,15 +206,12 @@ export default function LoginPage() {
               Remember me
             </label>
 
-            <button
-              type="button"
+            <Link
+              href="/forgot-password"
               className="text-sm text-muted-brown transition-colors hover:text-ink"
-              onClick={() =>
-                setError("Password reset is not available in this admin yet.")
-              }
             >
               Forgot password?
-            </button>
+            </Link>
           </div>
 
           {error ? (

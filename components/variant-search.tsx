@@ -15,6 +15,7 @@ export type VariantChoice = SearchableOption & {
   sku: string;
   title: string;
   barcode: string;
+  managerBarcode: string;
 };
 
 export function variantsFromProducts(
@@ -32,6 +33,8 @@ export function variantsFromProducts(
       const title = String(v.title ?? "");
       const name = String(p.name ?? "");
       const barcode = String(v.barcode ?? "").trim();
+      const managerBarcode = String(v.manager_barcode ?? "").trim();
+      const codes = [barcode, managerBarcode].filter(Boolean).join(" · ");
       rows.push({
         value: String(id),
         productId: String(p.id ?? ""),
@@ -39,8 +42,9 @@ export function variantsFromProducts(
         sku,
         title,
         barcode,
-        label: `${name} · ${sku}${barcode ? ` · ${barcode}` : ""}${title ? ` (${title})` : ""}`,
-        keywords: `${name} ${sku} ${title} ${barcode} ${String(p.slug ?? "")}`,
+        managerBarcode,
+        label: `${name} · ${sku}${codes ? ` · ${codes}` : ""}${title ? ` (${title})` : ""}`,
+        keywords: `${name} ${sku} ${title} ${barcode} ${managerBarcode} ${String(p.slug ?? "")}`,
       });
     }
   }
@@ -53,11 +57,17 @@ export function matchVariantBarcode(
 ): VariantChoice | null {
   const needle = code.trim();
   if (!needle) return null;
-  const exact = choices.find((choice) => choice.barcode === needle);
+  const exact = choices.find(
+    (choice) => choice.barcode === needle || choice.managerBarcode === needle,
+  );
   if (exact) return exact;
   const folded = needle.toLowerCase();
   return (
-    choices.find((choice) => choice.barcode.toLowerCase() === folded) ?? null
+    choices.find(
+      (choice) =>
+        choice.barcode.toLowerCase() === folded ||
+        choice.managerBarcode.toLowerCase() === folded,
+    ) ?? null
   );
 }
 
@@ -126,13 +136,13 @@ export function useVariantSearch() {
       setVariantOptions(choices);
       const match = matchVariantBarcode(choices, code);
       if (!match) {
-        setMatchError(`No variant uses barcode ${code}.`);
+        setMatchError(`No variant uses barcode or manager barcode ${code}.`);
         return null;
       }
       setSelectedOption(match);
       setVariantIdState(match.value);
       setMatchMessage(
-        `Matched ${match.productName || "product"} · ${match.sku}${match.barcode ? ` · ${match.barcode}` : ""}`,
+        `Matched ${match.productName || "product"} · ${match.sku}${match.managerBarcode && match.managerBarcode === code ? ` · ${match.managerBarcode}` : match.barcode ? ` · ${match.barcode}` : ""}`,
       );
       return match;
     } catch {
@@ -191,7 +201,7 @@ export function VariantSearchField({
         value={variantId}
         options={options}
         placeholder="Select variant"
-        searchPlaceholder="Search product, SKU, or barcode…"
+        searchPlaceholder="Search product, SKU, barcode, or manager barcode…"
         emptyMessage="No variants found."
         searching={searching}
         onSearch={onSearch}

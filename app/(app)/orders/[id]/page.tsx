@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import {
+  catalogApi,
+  financeApi,
   ordersApi,
   paymentsApi,
   refundsApi,
@@ -67,6 +69,22 @@ export default function OrderDetailPage() {
   const user = useAuthStore((s) => s.user);
   const canApproveRefund = can(user, "refunds.approve");
   const canManageOrders = can(user, "orders.manage");
+  const canManageFinance = can(user, "finance.manage");
+  const currencies = useApi(
+    () =>
+      canManageFinance
+        ? catalogApi.currencies()
+        : Promise.resolve({ data: [], meta: {} }),
+    [canManageFinance],
+  );
+  const currencyItems = unwrapList(currencies.data);
+  const marketCurrency = String(
+    (
+      (order?.market as Record<string, unknown> | undefined)?.currency as
+        | Record<string, unknown>
+        | undefined
+    )?.code ?? "",
+  );
   const [payBusy, setPayBusy] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [payInfo, setPayInfo] = useState<string | null>(null);
@@ -74,6 +92,46 @@ export default function OrderDetailPage() {
     "CARD" | "APPLE_PAY" | "GOOGLE_PAY" | "KNET"
   >("CARD");
   const [enquiryPaymentId, setEnquiryPaymentId] = useState("");
+  const [costDrafts, setCostDrafts] = useState<
+    Record<string, { amount: string; currency: string }>
+  >({});
+  const [costBusyId, setCostBusyId] = useState<string | null>(null);
+  const [costError, setCostError] = useState<string | null>(null);
+  const [costInfo, setCostInfo] = useState<string | null>(null);
+
+  function costDraft(item: Record<string, unknown>) {
+    const id = String(item.id ?? "");
+    return (
+      costDrafts[id] ?? {
+        amount:
+          item.unit_cost_snapshot == null ? "" : String(item.unit_cost_snapshot),
+        currency: String(
+          item.unit_cost_currency_code ?? marketCurrency ?? "",
+        ).toUpperCase(),
+      }
+    );
+  }
+
+  async function saveItemCost(item: Record<string, unknown>) {
+    const itemId = String(item.id ?? "");
+    if (!itemId) return;
+    const draft = costDraft(item);
+    setCostBusyId(itemId);
+    setCostError(null);
+    setCostInfo(null);
+    try {
+      await financeApi.setOrderItemCost(itemId, {
+        unit_cost_snapshot: Number(draft.amount),
+        unit_cost_currency_code: draft.currency.trim().toUpperCase(),
+      });
+      setCostInfo(`Saved cost for item #${itemId}.`);
+      reload();
+    } catch (err) {
+      setCostError(getFormErrorMessage(err));
+    } finally {
+      setCostBusyId(null);
+    }
+  }
 
   async function updateStatus() {
     if (!status) return;
@@ -337,6 +395,18 @@ export default function OrderDetailPage() {
 
           <div className="space-y-4">
             <h2 className="font-display text-xl">Items</h2>
+            {canManageFinance ? (
+              <>
+                <FormAlert error={costError} />
+                {costInfo ? (
+                  <p className="text-sm text-muted-foreground">{costInfo}</p>
+                ) : null}
+                <p className="text-xs text-muted-foreground">
+                  Historical unit cost is used by finance reports for known cost
+                  of goods.
+                </p>
+              </>
+            ) : null}
             <Table>
               <TableHeader>
                 <TableRow>
@@ -344,35 +414,126 @@ export default function OrderDetailPage() {
                   <TableHead>Qty</TableHead>
                   <TableHead>Unit</TableHead>
                   <TableHead>Line total</TableHead>
+                  <TableHead>Unit cost</TableHead>
+                  {canManageFinance ? <TableHead>Save cost</TableHead> : null}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {items.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={4}
+                      colSpan={canManageFinance ? 6 : 5}
                       className="py-8 text-center text-muted-foreground"
                     >
                       No items.
                     </TableCell>
                   </TableRow>
                 ) : (
-                  items.map((item, i) => (
-                    <TableRow key={String(item.id ?? i)}>
-                      <TableCell>
-                        {String(item.variant_id ?? item.sku ?? "—")}
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        {String(item.quantity ?? "—")}
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        {String(item.unit_price ?? "—")}
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        {String(item.line_total ?? "—")}
-                      </TableCell>
-                    </TableRow>
-                  ))
+                  items.map((item, i) => {
+                    const itemId = String(item.id ?? i);
+                    const draft = costDraft(item);
+                    return (
+                      <TableRow key={itemId}>
+                        <TableCell>
+                          {String(item.name ?? item.sku ?? item.variant_id ?? "—")}
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          {String(item.quantity ?? "—")}
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          {String(item.unit_price ?? "—")}
+                        </TableCell>
+                        <TableCell className="tabular-nums">
+                          {String(item.line_total ?? "—")}
+                        </TableCell>
+                        <TableCell>
+                          {canManageFinance ? (
+                            <div className="flex min-w-[220px] flex-wrap gap-2">
+                              <Input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                className="w-28"
+                                value={draft.amount}
+                                onChange={(e) =>
+                                  setCostDrafts((prev) => ({
+                                    ...prev,
+                                    [itemId]: {
+                                      ...draft,
+                                      amount: e.target.value,
+                                    },
+                                  }))
+                                }
+                              />
+                              {currencyItems.length > 0 ? (
+                                <SelectNative
+                                  className="w-24"
+                                  value={draft.currency}
+                                  onChange={(e) =>
+                                    setCostDrafts((prev) => ({
+                                      ...prev,
+                                      [itemId]: {
+                                        ...draft,
+                                        currency: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                >
+                                  <option value="">—</option>
+                                  {currencyItems.map((currency) => (
+                                    <option
+                                      key={String(currency.code ?? currency.id)}
+                                      value={String(currency.code ?? "")}
+                                    >
+                                      {String(currency.code ?? currency.id)}
+                                    </option>
+                                  ))}
+                                </SelectNative>
+                              ) : (
+                                <Input
+                                  className="w-20"
+                                  maxLength={3}
+                                  value={draft.currency}
+                                  onChange={(e) =>
+                                    setCostDrafts((prev) => ({
+                                      ...prev,
+                                      [itemId]: {
+                                        ...draft,
+                                        currency: e.target.value.toUpperCase(),
+                                      },
+                                    }))
+                                  }
+                                />
+                              )}
+                            </div>
+                          ) : (
+                            <span className="tabular-nums">
+                              {item.unit_cost_snapshot == null
+                                ? "—"
+                                : `${String(item.unit_cost_snapshot)} ${String(item.unit_cost_currency_code ?? "")}`}
+                            </span>
+                          )}
+                        </TableCell>
+                        {canManageFinance ? (
+                          <TableCell>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={
+                                costBusyId === itemId ||
+                                draft.amount.trim() === "" ||
+                                draft.currency.trim().length !== 3
+                              }
+                              onClick={() => void saveItemCost(item)}
+                            >
+                              {costBusyId === itemId ? "Saving…" : "Save"}
+                            </Button>
+                          </TableCell>
+                        ) : null}
+                      </TableRow>
+                    );
+                  })
                 )}
               </TableBody>
             </Table>

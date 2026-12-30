@@ -58,6 +58,7 @@ type VariantRow = {
   sku: string;
   title: string;
   barcode: string;
+  manager_barcode: string;
   cost_price: string;
   capacity: string;
   scent: string;
@@ -93,6 +94,7 @@ const emptyVariant = (): VariantRow => ({
   sku: "",
   title: "",
   barcode: "",
+  manager_barcode: "",
   cost_price: "",
   ...emptyVariantOptions(),
   prices: [],
@@ -112,6 +114,7 @@ function mapVariant(v: Record<string, unknown>): VariantRow {
     sku: String(v.sku ?? ""),
     title: String(v.title ?? ""),
     barcode: String(v.barcode ?? ""),
+    manager_barcode: String(v.manager_barcode ?? ""),
     cost_price: v.cost_price != null ? String(v.cost_price) : "",
     ...readVariantOptions(v),
     prices: prices.map((p) => ({
@@ -345,6 +348,11 @@ export function ProductForm({
           weightErrors[`variants.${index}.weight_grams`] =
             "Enter a whole number of grams, or leave it empty.";
         }
+        const managerBarcode = v.manager_barcode.trim();
+        if (managerBarcode && !/^[0-9]{12}$/.test(managerBarcode)) {
+          weightErrors[`variants.${index}.manager_barcode`] =
+            "Enter the 12-digit manager barcode, or leave it empty.";
+        }
 
         const prices = v.prices
           .filter((p) => p.market_id && p.currency_id && p.price !== "")
@@ -371,6 +379,9 @@ export function ProductForm({
           sku: v.sku.trim(),
           title: emptyToNull(v.title),
           barcode: emptyToNull(v.barcode),
+          ...(v.id && !v.manager_barcode.trim()
+            ? {}
+            : { manager_barcode: emptyToNull(v.manager_barcode) }),
           option_values: optionValuesPayload(v),
           weight_grams: weight === "invalid" ? null : weight,
           cost_price: parseOptionalNumber(v.cost_price),
@@ -382,7 +393,7 @@ export function ProductForm({
 
     if (Object.keys(weightErrors).length > 0) {
       setFieldErrors(weightErrors);
-      setError("Check the variant weight fields.");
+      setError("Check the variant fields.");
       setSaving(false);
       return;
     }
@@ -831,6 +842,33 @@ export function ProductForm({
                     )
                   }
                 />
+              </FormField>
+              <FormField label="Manager barcode" htmlFor={`manager-barcode-${index}`}>
+                <Input
+                  id={`manager-barcode-${index}`}
+                  value={row.manager_barcode}
+                  inputMode="numeric"
+                  maxLength={12}
+                  autoComplete="off"
+                  placeholder="12 digits, or leave blank"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
+                  onChange={(e) =>
+                    setVariants((rows) =>
+                      rows.map((r, i) =>
+                        i === index
+                          ? { ...r, manager_barcode: e.target.value.replace(/\D/g, "").slice(0, 12) }
+                          : r,
+                      ),
+                    )
+                  }
+                />
+                <FieldHint error={fieldErrors[`variants.${index}.manager_barcode`]}>
+                  {row.id
+                    ? "Exact 12-digit manager label. Leave blank to keep the current value."
+                    : "Optional. Leave blank and a reserved manager barcode is assigned on save."}
+                </FieldHint>
               </FormField>
               <FormField label="Cost price" htmlFor={`cost-${index}`}>
                 <Input

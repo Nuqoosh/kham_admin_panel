@@ -190,8 +190,8 @@ export default function InventoryPage() {
           <div>
             <h2 className="font-display text-2xl">Identify by barcode</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Scan a Code 128 label or type the barcode. A handheld scanner
-              can type into this field and press Enter.
+              Scan a Code 128 label, a 12-digit manager barcode, or type either
+              code. A handheld scanner can type into this field and press Enter.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -230,7 +230,7 @@ export default function InventoryPage() {
           <Input
             value={scanValue}
             autoComplete="off"
-            placeholder="Scan or type a barcode"
+            placeholder="Scan or type a barcode or manager barcode"
             className="max-w-sm"
             onChange={(e) => setScanValue(e.target.value)}
             onKeyDown={(e) => {
@@ -301,9 +301,9 @@ export default function InventoryPage() {
           >
             <h2 className="font-display text-2xl">Adjust stock</h2>
             <p className="text-sm text-muted-foreground">
-              Search by product name, SKU, or barcode, then choose the variant
-              and warehouse. Press Enter in the variant search to match a
-              scanned barcode.
+              Search by product name, SKU, barcode, or manager barcode, then
+              choose the variant and warehouse. Press Enter in the variant
+              search to match a scanned barcode.
             </p>
             <FormAlert error={formError} fieldErrors={fieldErrors} />
             {success ? <p className="text-sm text-olive">{success}</p> : null}
@@ -401,6 +401,9 @@ export default function InventoryPage() {
                     String(variant?.id ?? row.variant_id ?? "") ===
                       variantSearch.variantId;
                   const barcode = String(variant?.barcode ?? "").trim();
+                  const managerBarcode = String(
+                    variant?.manager_barcode ?? "",
+                  ).trim();
                   return (
                     <TableRow key={String(row.id)}>
                       <TableCell
@@ -413,6 +416,11 @@ export default function InventoryPage() {
                         <div className="mt-0.5 font-mono text-[11px] tracking-wide text-muted-foreground">
                           {barcode || "No barcode"}
                         </div>
+                        {managerBarcode ? (
+                          <div className="mt-0.5 font-mono text-[11px] tracking-wide text-muted-foreground">
+                            {managerBarcode}
+                          </div>
+                        ) : null}
                       </TableCell>
                       <TableCell>
                         {String(warehouse?.name ?? row.warehouse_id ?? "—")}
@@ -538,7 +546,9 @@ export default function InventoryPage() {
                       <TableCell className="font-medium">
                         <div>{String(variant?.sku ?? row.variant_id ?? "—")}</div>
                         <div className="mt-0.5 font-mono text-[11px] tracking-wide text-muted-foreground">
-                          {String(variant?.barcode ?? "").trim() || "No barcode"}
+                          {String(variant?.barcode ?? "").trim() ||
+                            String(variant?.manager_barcode ?? "").trim() ||
+                            "No barcode"}
                         </div>
                       </TableCell>
                       <TableCell>
